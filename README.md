@@ -9,7 +9,7 @@ The workspace links three independently versioned applications.
 Clone the workspace and its submodules together.
 
 ```sh
-git clone --recurse-submodules https://github.com/mansurkhan03/ecobazar.git
+git clone --recurse-submodules git@github.com:Mansurkhan03/ecobazar.git
 cd ecobazar
 ```
 

@@ -1,9 +1,9 @@
 [submodule "api"]
 	path = api
-	url = https://github.com/mansurkhan03/ecobazar-api.git
+	url = git@github.com:Mansurkhan03/ecobazar-api.git
 [submodule "app"]
 	path = app
-	url = https://github.com/mansurkhan03/ecobazar-app.git
+	url = git@github.com:Mansurkhan03/ecobazar-app.git
 [submodule "admin"]
 	path = admin
-	url = https://github.com/mansurkhan03/ecobazar-admin.git
+	url = git@github.com:Mansurkhan03/ecobazar-admin.git
