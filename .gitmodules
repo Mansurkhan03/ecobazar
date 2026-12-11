@@ -1,9 +1,12 @@
 [submodule "api"]
 	path = api
 	url = git@github.com:Mansurkhan03/ecobazar-api.git
+	branch = dev
 [submodule "app"]
 	path = app
 	url = git@github.com:Mansurkhan03/ecobazar-app.git
+	branch = dev
 [submodule "admin"]
 	path = admin
 	url = git@github.com:Mansurkhan03/ecobazar-admin.git
+	branch = dev
