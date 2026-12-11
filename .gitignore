@@ -1,0 +1,8 @@
+# Parent repository publishes only its workspace entry points and gitlinks.
+/*
+!/.gitignore
+!/.gitmodules
+!/README.md
+!/api/
+!/app/
+!/admin/
