@@ -6,3 +6,7 @@
 !/api/
 !/app/
 !/admin/
+!/bin/
+!/tests/
+!/.github/
+!/RELEASE.md

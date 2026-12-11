@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+output="$root/.release"
+mkdir -p "$output"
+rm -f "$output/manifest.json"
+test -z "$(git status --porcelain --untracked-files=all)" || {
+    echo "Commit or remove parent workspace changes before release verification." >&2
+    exit 1
+}
+for project in api app admin; do
+    test "$(git -C "$project" rev-parse --show-toplevel)" = "$root/$project"
+    test -z "$(git -C "$project" status --porcelain --untracked-files=all)" || {
+        echo "$project has uncommitted changes." >&2
+        exit 1
+    }
+    pinned=$(git rev-parse "HEAD:$project")
+    test "$(git -C "$project" rev-parse HEAD)" = "$pinned" || {
+        echo "$project differs from the parent's pinned commit." >&2
+        exit 1
+    }
+    git -C "$project" fetch --prune origin
+    test -n "$(git -C "$project" branch -r --contains "$pinned" --list 'origin/*')" || {
+        echo "$project commit is not reachable from a published origin branch." >&2
+        exit 1
+    }
+done
+workspace=$(mktemp -d /tmp/ecobazar-release.XXXXXXXX)
+export COMPOSE_PROJECT_NAME="ecobazar-release-$(basename "$workspace" | tr '[:upper:].' '[:lower:]-')"
+export COMPOSE_FILE="docker-compose.yml:tests/compose.yml"
+export DOCKER_NGINX_PORT=18509
+export SHOP_TEST_URL=http://127.0.0.1:18509/api
+commerce_pid=
+browser_pid=
+cleanup() {
+    result=$?
+    trap - EXIT INT TERM
+    for pid in "$browser_pid" "$commerce_pid"; do
+        [[ -n "$pid" ]] || continue
+        kill -- "-$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    done
+    if [[ -f "$workspace/api/.env.compose" ]]; then
+        cd "$workspace/api"
+        for project in "$COMPOSE_PROJECT_NAME" "${commerce_pid:+ecobazar-test-$commerce_pid}" "${commerce_pid:+ecobazar-test-$commerce_pid-restore}"; do
+            [[ -n "$project" ]] || continue
+            bin/compose -p "$project" --profile mail down --volumes --remove-orphans || result=1
+        done
+    fi
+    if [[ "$result" != 0 ]]; then
+        rm -f "$output/manifest.json" "$output/manifest.pending.json"
+    fi
+    if [[ "$result" = 0 ]]; then
+        rm -rf "$workspace"
+    else
+        echo "Verification failed. Temporary files retained at $workspace for diagnosis." >&2
+    fi
+    exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+for project in api app admin; do
+    mkdir "$workspace/$project"
+    git -C "$project" archive HEAD | tar -x -C "$workspace/$project"
+done
+for project in app admin; do
+    (cd "$workspace/$project" && npm ci --no-audit --no-fund && VITE_API_URL="$SHOP_TEST_URL" npm run check)
+done
+if [[ -z "${CHROME_BIN:-}" ]]; then
+    (cd "$workspace/app" && npx playwright install chromium)
+fi
+cd "$workspace/api"
+bin/setup-local
+# A unique image tag prevents this build replacing the developer's API image.
+cat > release-image.yml <<YAML
+services:
+  php:
+    image: $COMPOSE_PROJECT_NAME-php
+YAML
+export COMPOSE_FILE="$COMPOSE_FILE:release-image.yml"
+bin/compose build php
+bin/compose --profile mail up -d
+bin/compose exec -T php composer install --no-interaction --no-scripts
+bin/compose exec -T php sh -ec 'mkdir -p config/jwt var public/uploads && chown -R www-data:www-data config/jwt var public/uploads'
+bin/compose exec -T -u www-data php bin/console lexik:jwt:generate-keypair --skip-if-exists
+bin/compose exec -T -u www-data php bin/console doctrine:migrations:migrate -n
+bin/compose exec -T -u www-data php bin/console lint:container
+# test-commerce sets its own COMPOSE_FILE, so include the same image override there.
+python3 - <<'PY'
+from pathlib import Path
+p = Path('tests/compose.yml')
+p.write_text(p.read_text().replace('  php:\n', '  php:\n    image: ' + __import__('os').environ['COMPOSE_PROJECT_NAME'] + '-php\n'))
+PY
+SHOP_TEST_CLIENTS=1 setsid bin/test-commerce &
+commerce_pid=$!
+wait "$commerce_pid"
+setsid node "$root/tests/release-commerce.cjs" &
+browser_pid=$!
+wait "$browser_pid"
+cd "$root"
+python3 - <<'PY'
+import json, subprocess
+from pathlib import Path
+def git(*args):
+    return subprocess.check_output(['git', *args], text=True).strip()
+manifest = {'parent': git('rev-parse', 'HEAD'), 'submodules': {}}
+for name in ('api', 'app', 'admin'):
+    manifest['submodules'][name] = {
+        'commit': git('rev-parse', 'HEAD:' + name),
+        'url': git('config', '-f', '.gitmodules', 'submodule.' + name + '.url'),
+    }
+Path('.release/manifest.pending.json').write_text(json.dumps(manifest, indent=2) + '\n')
+PY
+# Only publish the success manifest after cleanup has succeeded.
+for project in "$COMPOSE_PROJECT_NAME" "ecobazar-test-$commerce_pid" "ecobazar-test-$commerce_pid-restore"; do
+    (cd "$workspace/api" && bin/compose -p "$project" --profile mail down --volumes --remove-orphans)
+done
+commerce_pid=
+mv "$output/manifest.pending.json" "$output/manifest.json"
+echo "Release verification passed. Manifest written to $output/manifest.json"

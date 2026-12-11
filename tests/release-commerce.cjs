@@ -1,0 +1,128 @@
+const { chromium, expect } = require(require.resolve('@playwright/test', { paths: [process.cwd() + '/../app'] }))
+const { spawn, execFileSync } = require('node:child_process')
+const { randomBytes } = require('node:crypto')
+const { setTimeout: delay } = require('node:timers/promises')
+
+async function run() {
+  const servers = []
+  let browser
+  const password = randomBytes(24).toString('hex')
+  const email = 'release-owner@example.test'
+  execFileSync('bin/compose', ['exec', '-T', '-u', 'www-data', 'php', 'bin/console', 'shop:create-admin', email], {
+    input: password + '\n', stdio: ['pipe', 'ignore', 'inherit'],
+  })
+  try {
+    for (const [client, port] of [['app', 18521], ['admin', 18522]]) {
+      servers.push(spawn('./node_modules/.bin/vite', ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
+        cwd: '../' + client, stdio: 'inherit',
+      }))
+      let ready = false
+      for (let i = 0; i < 100; i++) {
+        ready = await fetch('http://127.0.0.1:' + port).then(r => r.ok, () => false)
+        if (ready) break
+        await delay(200)
+      }
+      if (!ready) throw Error(client + ' preview did not start')
+    }
+    browser = await chromium.launch({ executablePath: process.env.CHROME_BIN })
+    const owner = await browser.newPage()
+    owner.on('dialog', dialog => dialog.accept())
+    await owner.goto('http://127.0.0.1:18522')
+    await owner.getByLabel('Email address').fill(email)
+    await owner.getByLabel('Password').fill(password)
+    await owner.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(owner.locator('.metrics')).toBeVisible()
+    async function create(section, fields) {
+      await owner.getByRole('link', { name: section, exact: true }).click()
+      await owner.getByRole('button', { name: 'Create new' }).click()
+      for (const [label, value] of Object.entries(fields)) {
+        if (typeof value === 'boolean') await owner.getByLabel(label, { exact: true }).setChecked(value)
+        else await owner.getByLabel(label, { exact: true }).fill(value)
+      }
+    }
+    async function save() {
+      await owner.getByRole('button', { name: 'Save changes' }).click()
+      await expect(owner.getByText('Changes saved.', { exact: true })).toBeVisible()
+    }
+    await create('Categories', { Name: 'Release fruit', Visible: true })
+    await save()
+    await create('Products', {
+      'Product name': 'Release apples', Description: 'Release verification fruit',
+      'Price (minor units)': '21500', 'Currency code': 'UZS', 'Stock quantity': '3',
+      'Sales unit': 'kg', Published: true,
+    })
+    await owner.getByLabel('Category', { exact: true }).selectOption({ label: 'Release fruit' })
+    const upload = owner.waitForResponse(r => r.url().endsWith('/admin/media') && r.request().method() === 'POST')
+    await owner.getByLabel('Add images').setInputFiles({
+      name: 'apple.png', mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC', 'base64'),
+    })
+    expect((await upload).status()).toBe(201)
+    await save()
+    await create('Delivery methods', {
+      'Delivery method': 'Release courier', 'Fee (minor units)': '3500',
+      'Currency code': 'UZS', 'Service area': '*', Enabled: true,
+    })
+    await save()
+    const customer = await browser.newPage()
+    await customer.goto('http://127.0.0.1:18521/#/register')
+    await customer.getByLabel('Email', { exact: true }).fill('release-customer@example.test')
+    await customer.getByLabel('Password', { exact: true }).fill(password)
+    await customer.getByRole('button', { name: 'Create account', exact: true }).click()
+    await expect(customer).toHaveURL(/#\/login/)
+    await customer.getByLabel('Email', { exact: true }).fill('release-customer@example.test')
+    await customer.getByLabel('Password', { exact: true }).fill(password)
+    await customer.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await customer.goto('http://127.0.0.1:18521/#/shop')
+    await customer.getByRole('link', { name: 'Release apples', exact: true }).click()
+    await expect(customer.getByRole('heading', { name: 'Release apples' })).toBeVisible()
+    await expect(customer.getByAltText('Release apples')).toBeVisible()
+    expect(await customer.getByAltText('Release apples').evaluate(img => img.naturalWidth)).toBeGreaterThan(0)
+    await customer.getByLabel('Quantity').fill('2')
+    const cart = customer.waitForResponse(r => r.url().includes('/cart/items/') && r.request().method() === 'PUT')
+    await customer.getByRole('button', { name: 'Add to cart', exact: true }).click()
+    expect((await cart).ok()).toBeTruthy()
+    await customer.goto('http://127.0.0.1:18521/#/checkout')
+    await customer.getByLabel('Delivery address').fill('Market Street')
+    await customer.getByRole('button', { name: 'Check delivery options' }).click()
+    await customer.getByLabel('Delivery method').selectOption({ label: 'Release courier' })
+    await customer.getByLabel('Cash on delivery').check()
+    await expect(customer.getByRole('button', { name: 'Confirm order' })).toBeEnabled()
+    const placed = customer.waitForResponse(r => r.url().endsWith('/orders') && r.request().method() === 'POST')
+    await customer.getByRole('button', { name: 'Confirm order' }).click()
+    const receipt = await (await placed).json()
+    expect(receipt.total).toBe(46500)
+    expect(receipt.paymentStatus).toBe('pending')
+    await expect(customer.getByText('placed · Payment pending')).toBeVisible()
+    await owner.getByRole('link', { name: 'Products', exact: true }).click()
+    await expect(owner.locator('tbody tr').filter({ hasText: 'Release apples' }).locator('td').nth(2)).toHaveText('1')
+    await owner.getByRole('link', { name: 'Orders', exact: true }).click()
+    await owner.locator('tbody tr').filter({ hasText: receipt.reference }).getByRole('button', { name: 'View' }).click()
+    for (const [action, status] of [['pack', 'packing'], ['ship', 'shipped'], ['deliver', 'delivered']]) {
+      await owner.getByRole('button', { name: action, exact: true }).click()
+      await expect(owner.locator('.card > .pill')).toHaveText(status)
+    }
+    await expect(owner.locator('dd').filter({ hasText: /^paid$/ })).toBeVisible()
+    const analytics = owner.waitForResponse(r => r.url().includes('/admin/analytics'))
+    await owner.getByRole('link', { name: 'Overview', exact: true }).click()
+    const metrics = await (await analytics).json()
+    expect(metrics.revenue).toBe(46500)
+    expect(metrics.orders).toBe(1)
+    expect(metrics.units).toBe(2)
+    expect(metrics.currency).toBe('UZS')
+    await expect(owner.locator('.metrics article').nth(1).locator('strong')).toHaveText('1')
+    await expect(owner.locator('.metrics article').nth(2).locator('strong')).toHaveText('2')
+    await customer.reload()
+    await expect(customer.getByText('delivered · Payment paid')).toBeVisible()
+    console.log('Verified live Admin creation and image upload, storefront checkout, stock, delivery, COD collection and analytics.')
+  } finally {
+    if (browser) await browser.close()
+    await Promise.all(servers.map(server => new Promise(resolve => {
+      if (server.exitCode !== null) return resolve()
+      server.once('exit', resolve)
+      server.kill('SIGTERM')
+    })))
+  }
+}
+const timeout = setTimeout(() => { console.error('Browser lifecycle timed out'); process.exit(1) }, 180000)
+run().catch(error => { console.error(error); process.exitCode = 1 }).finally(() => clearTimeout(timeout))
