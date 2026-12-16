@@ -1,0 +1,13 @@
+[Unit]
+Description=Encrypt and replicate Ecobazar database and media
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/ecobazar
+EnvironmentFile=/etc/ecobazar/ops.env
+UMask=0077
+ExecStart=/srv/ecobazar/ops/run-backup
+TimeoutStartSec=4h

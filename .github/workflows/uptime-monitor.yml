@@ -1,0 +1,51 @@
+name: External uptime monitor
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: production-uptime
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PRODUCTION_HEALTH_URL: ${{ secrets.PRODUCTION_HEALTH_URL }}
+      ALERT_STATE_DIR: .monitor
+    steps:
+      - if: env.PRODUCTION_HEALTH_URL == ''
+        run: echo 'No PRODUCTION_HEALTH_URL configured. Skipping external check.'
+      - uses: actions/checkout@v4
+        if: env.PRODUCTION_HEALTH_URL != ''
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        if: env.PRODUCTION_HEALTH_URL != ''
+        with:
+          path: .monitor
+          key: uptime-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: uptime-
+      - name: Check public status
+        if: env.PRODUCTION_HEALTH_URL != ''
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          mkdir -p .monitor
+          touch .monitor/start
+          bin/health-alert --external
+      - name: Check for alert state changes
+        if: always() && env.PRODUCTION_HEALTH_URL != ''
+        id: state
+        run: |
+          if [[ .monitor/external.json -nt .monitor/start ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/cache/save@v4
+        if: always() && steps.state.outputs.changed == 'true'
+        with:
+          path: .monitor
+          key: uptime-${{ github.run_id }}-${{ github.run_attempt }}

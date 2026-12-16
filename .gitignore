@@ -10,3 +10,7 @@
 !/tests/
 !/.github/
 !/RELEASE.md
+
+!/ops/
+**/__pycache__/
+**/.env*

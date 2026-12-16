@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export COMPOSE_FILE="$PWD/ops/drill.yml" COMPOSE_PROJECT_NAME="ecobazar-snapshot-$(openssl rand -hex 8)"
+export DATABASE_PASSWORD="$(openssl rand -hex 32)" BACKUP_DIR="$(mktemp -d)" BACKUP_KEEP=1
+export BACKUP_ENCRYPTION_KEY="$(openssl rand -hex 32)" BACKUP_LOCAL_ONLY=1 BACKUP_REMOTE_URI=''
+cleanup() {
+    api/bin/compose down -v --timeout 5
+    rm -rf "$BACKUP_DIR"
+}
+trap cleanup EXIT
+api/bin/compose up -d --wait
+api/bin/compose exec -T db sh -ec 'MYSQL_PWD="$MARIADB_PASSWORD" exec mariadb -u "$MARIADB_USER" "$MARIADB_DATABASE"' <<'SQL'
+CREATE TABLE user(id INT PRIMARY KEY);
+CREATE TABLE shop_product(id INT PRIMARY KEY);
+CREATE TABLE shop_purchase(id INT PRIMARY KEY);
+CREATE TABLE shop_write_lock(id INT PRIMARY KEY);
+INSERT INTO user VALUES(1),(2);
+INSERT INTO shop_product VALUES(1);
+INSERT INTO shop_purchase VALUES(1),(2),(3);
+INSERT INTO shop_write_lock VALUES(1);
+SQL
+api/bin/compose exec -T -u www-data php sh -ec 'echo sample > public/uploads/fixture.webp'
+if command -v rclone >/dev/null; then
+    export RCLONE_CONFIG="$BACKUP_DIR/fixture.conf" BACKUP_REMOTE_URI="fixture:$BACKUP_DIR/remote"
+    printf '[fixture]\ntype = local\n' > "$RCLONE_CONFIG"
+fi
+bin/backup-offsite
+bin/backup-offsite
+if [[ -n "$BACKUP_REMOTE_URI" ]]; then
+    test "$(find "$BACKUP_DIR/remote" -name '*.gpg' | wc -l)" = 1
+fi
+(cd "$BACKUP_DIR"; test "$(find . -maxdepth 1 -name '*.gpg' | wc -l)" = 1; sha256sum -c *.sha256)
+bin/restore-drill --max-age-hours 1 --extract "$BACKUP_DIR/verified"
+test "$(cat "$BACKUP_DIR/verified/counts")" = $'2\t1\t3\t1'
+export BACKUP_REMOTE_URI=''
+if BACKUP_ENCRYPTION_KEY="$(openssl rand -hex 32)" bin/restore-drill; then exit 1; fi
+printf 'damage' >> "$(find "$BACKUP_DIR" -maxdepth 1 -name '*.gpg')"
+if bin/restore-drill; then exit 1; fi
+echo 'Verified rotation, decryption, restoration, wrong-key rejection and corruption detection.'

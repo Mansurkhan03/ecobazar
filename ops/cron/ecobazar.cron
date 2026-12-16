@@ -1,0 +1,5 @@
+# /etc/cron.d/ecobazar on a UTC host
+SHELL=/bin/sh
+PATH=/usr/local/bin:/usr/bin:/bin
+* * * * * root set -a; . /etc/ecobazar/ops.env && cd /srv/ecobazar && bin/health-alert
+0 2 * * * root set -a; . /etc/ecobazar/ops.env && cd /srv/ecobazar && ops/run-backup

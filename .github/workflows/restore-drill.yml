@@ -1,0 +1,48 @@
+name: Weekly restore drill
+on:
+  schedule:
+    - cron: '23 5 * * 0'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: production-restore-drill
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN }}
+          persist-credentials: false
+      - name: Install rclone
+        run: sudo apt-get update && sudo apt-get install -y rclone
+      - name: Test fresh encrypted fixture and simulated alerts
+        run: |
+          api/bin/setup-local
+          python3 tests/health-alert.py
+          tests/ops-backup
+      - name: Restore latest off-site backup from the past 36 hours
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          BACKUP_REMOTE_URI: ${{ secrets.BACKUP_REMOTE_URI }}
+          RCLONE_CONFIG_TEXT: ${{ secrets.RCLONE_CONFIG_TEXT }}
+        run: |
+          set -eu
+          umask 077
+          : "${BACKUP_REMOTE_URI:?Configure remote backups}"
+          : "${RCLONE_CONFIG_TEXT:?Supply a read-only rclone configuration}"
+          export RCLONE_CONFIG="$RUNNER_TEMP/rclone.conf"
+          export BACKUP_DIR="$RUNNER_TEMP/backups"
+          trap 'rm -f "$RCLONE_CONFIG"' EXIT
+          printf '%s\n' "$RCLONE_CONFIG_TEXT" > "$RCLONE_CONFIG"
+          unset RCLONE_CONFIG_TEXT
+          bin/restore-drill --max-age-hours 36
+      - name: Report failure
+        if: failure()
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if test -x bin/health-alert; then bin/health-alert --failure restore; else echo "::error::Restore checkout failed"; fi

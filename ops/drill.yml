@@ -1,0 +1,27 @@
+services:
+  db:
+    image: mariadb:11.7.2
+    environment:
+      MARIADB_RANDOM_ROOT_PASSWORD: "yes"
+      MARIADB_DATABASE: ecobazar_api
+      MARIADB_USER: ecobazar
+      MARIADB_PASSWORD: ${DATABASE_PASSWORD:?}
+    volumes: [data:/var/lib/mysql]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+  # Only the shell, GNU tar and www-data account are needed by api/bin/restore.
+  php:
+    image: nginx:1.28.0
+    network_mode: none
+    working_dir: /work
+    entrypoint: [sh, -ec, "chown www-data:www-data public/uploads && exec sleep infinity"]
+    volumes: [media:/work/public/uploads]
+networks:
+  default:
+    internal: true
+volumes:
+  data:
+  media:

@@ -50,3 +50,65 @@ Back up the database and media before migrations. Configure the production overr
 An immediate traffic rollback is possible only when the previous API remains compatible with the migrated database and current data. Switch the proxy back to the previous API image and both previous frontend builds as one release. Use its manifest to verify the matching commits. Avoid rebuilding during an incident because floating base images and external packages can change.
 
 For incompatible schema changes, pause writes and follow the tested database-and-media restoration procedure in api/docs/operations.md. Reconcile orders accepted since the backup before reopening checkout. Changing Git commits alone does not undo migrations or restore data. Determine compatibility and rehearse restoration before promoting each release.
+
+## Monitoring and disaster recovery
+
+Use a root-controlled, reviewed deployment at /srv/ecobazar on a Linux Compose host with Python 3.11+, GnuPG 2.2+, rclone, OpenSSL and GNU tar. The jobs use the API's configured Compose project. See [operations](api/docs/operations.md) for write pauses, metrics semantics and recovery. These scripts do not back up external Aiven databases or external media stores.
+
+### Private configuration
+
+Create /etc/ecobazar/ops.env owned by root, mode 0600. Use one shell-safe assignment per line without export and single-quote literal values. Replace the example values before use. Generate independent secrets with openssl rand -hex 32. Store a recovery copy of every encryption key and its date range separately from backups. Keep older keys for retained archives.
+
+```dotenv
+PRODUCTION_HEALTH_URL='https://api.example.org/api/health'
+METRICS_TOKEN='replace-with-random-token'
+CHECKOUT_ERROR_THRESHOLD=0.10
+CHECKOUT_MIN_ATTEMPTS=5
+ALERT_COOLDOWN_SECONDS=3600
+ALERT_WEBHOOK_URL='https://hooks.example.org/replace'
+BACKUP_ENCRYPTION_KEY='replace-with-random-passphrase'
+BACKUP_REMOTE_URI='vault:private-bucket/ecobazar'
+RCLONE_CONFIG='/etc/ecobazar/rclone.conf'
+BACKUP_DIR='/var/lib/ecobazar/backups'
+BACKUP_KEEP=14
+```
+
+Configure the vault remote with rclone config --config /etc/ecobazar/rclone.conf for S3, MinIO, B2 or another rclone backend. Restrict the file to 0600 and the remote permissions to a dedicated prefix with read, write, list and delete. Enable provider-side versioning or independent immutable copies. The uploader reads back the ciphertext to verify SHA-256 before publishing the checksum. Each successful run keeps the latest BACKUP_KEEP completed pairs, independently on each side. Multiple runs per day consume multiple slots. A configured remote failure exits nonzero with no silent fallback. For isolated local testing only, unset BACKUP_REMOTE_URI and set BACKUP_LOCAL_ONLY=1.
+
+Use a private 0700 BACKUP_DIR on encrypted storage with room for plaintext, encrypted output and the readback copy. Scratch directories are removed on exit. After a power loss inspect for abandoned plaintext before resuming. Protect Docker's data directory too. Only encrypted archives and checksum files are uploaded.
+
+Put the matching METRICS_TOKEN in api/.env.compose and recreate the php service using api/bin/compose up -d php. Route /api/metrics only to trusted callers. Health checks expect status ok at the full /api/health URL. Host checks also verify the database and SMTP greeting, and alert at or above the configured fraction after the minimum attempts. A new incident, a changed failure type or recovery notifies immediately. Repeat alerts wait for cooldown. Preserve /var/lib/ecobazar/monitor between runs. Checks exit nonzero throughout an incident, including cooldown.
+
+Use a Slack or generic webhook accepting JSON with a text field. For Telegram supply the full bot sendMessage URL and TELEGRAM_CHAT_ID. For host email set ALERT_EMAIL_TO, ALERT_EMAIL_FROM, ALERT_SMTP_HOST and optional ALERT_SMTP_PORT (587), ALERT_SMTP_USER and ALERT_SMTP_PASSWORD. Use an independent STARTTLS relay. Test delivery before scheduling.
+
+### Install and rehearse
+
+Run as root on the deployment host. Use the manual commands only in the intended environment. Pause writes and pruning for the snapshot. Coordinate the same pause for scheduled backups and any catch-up runs after downtime.
+
+```sh
+cd /srv/ecobazar
+set -a
+. /etc/ecobazar/ops.env
+set +a
+bin/health-alert --test
+bin/health-alert
+bin/backup-offsite
+bin/restore-drill --max-age-hours 36
+install -m 0644 ops/systemd/ecobazar-* /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now ecobazar-healthcheck.timer ecobazar-backup.timer
+systemctl list-timers 'ecobazar-*'
+journalctl -u ecobazar-backup.service -u ecobazar-healthcheck.service
+```
+
+The monitor runs every minute and backup at 02:00 UTC with persistent catch-up. For cron on a UTC host instead, install with install -m 0644 ops/cron/ecobazar.cron /etc/cron.d/ecobazar. Do not enable both. The templates run as root with Docker access. Keep the entire deployment and configuration root-controlled.
+
+The drill selects the newest completed remote pair, checks freshness when requested, validates SHA-256, decrypts with GPG AES-256, checks the inner hashes and restores to a random isolated Compose project. It compares user, product and order counts with source counts, verifies the sentinel and compares media before removing the volumes. No production restore is performed. For disaster recovery run bin/restore-drill --extract /secure/new-folder and follow the empty-project recovery instructions in the API guide. Protect and remove the extracted plaintext.
+
+### GitHub Actions and local checks
+
+In parent Settings → Secrets and variables → Actions, set PRODUCTION_HEALTH_URL and ALERT_WEBHOOK_URL, plus TELEGRAM_CHAT_ID for Telegram. The 15-minute external monitor skips an unconfigured health URL. It checks public health only and caches incident state on a best-effort basis. Cache eviction may repeat a notification. GitHub schedules can be delayed.
+
+The Sunday 05:23 UTC drill requires SUBMODULES_TOKEN, BACKUP_REMOTE_URI, BACKUP_ENCRYPTION_KEY and RCLONE_CONFIG_TEXT (the full read-only rclone configuration using the same remote name). It tests a fresh synthetic snapshot, then requires a real snapshot at most 36 hours old. Missing secrets, decryption errors, stale backups and integrity failures fail the job. Enable GitHub failure notifications as a fallback. Only grant secrets and access to decrypted customer data to trusted workflows and approved runners with sufficient private disk. Protect workflow changes and dispatch only trusted revisions. Both schedules require workflows on the default branch. Use Run workflow for manual checks once available.
+
+For local tests run api/bin/setup-local, python3 tests/health-alert.py and tests/ops-backup. These use loopback and disposable fixtures. With rclone installed the fixture also exercises transfer and rotation against a second local directory. Run bin/release-verify --local on clean, committed development pins to exercise the full local build, commerce and browser checks. This mode skips remote publication checks and produces no release manifest. Always use the normal bin/release-verify for releases.

@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Probe the store, or send a fixed test/operations notification."""
+import argparse
+import fcntl
+import json
+import os
+import smtplib
+import ssl
+import sys
+import time
+import urllib.request
+from email.message import EmailMessage
+from pathlib import Path
+from urllib.parse import urlsplit
+
+env = os.environ
+os.umask(0o077)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def request(url, token=None, payload=None):
+    target = urlsplit(url)
+    if target.scheme != 'https' and not (target.scheme == 'http' and target.hostname in ('127.0.0.1', 'localhost', '::1')):
+        raise ValueError('HTTPS required')
+    headers = {'Accept': 'application/json'}
+    if token:
+        headers['X-Metrics-Token'] = token
+    body = None
+    if payload:
+        body = json.dumps(payload).encode()
+        headers['Content-Type'] = 'application/json'
+    req = urllib.request.Request(url, data=body, headers=headers)
+    with urllib.request.build_opener(NoRedirect).open(req, timeout=10) as response:
+        return response.read(65536)
+
+
+def notify(message):
+    print(message, flush=True)
+    sent = False
+    if env.get('ALERT_WEBHOOK_URL'):
+        try:
+            payload = {'text': message}
+            if env.get('TELEGRAM_CHAT_ID'):
+                payload['chat_id'] = env['TELEGRAM_CHAT_ID']
+            request(env['ALERT_WEBHOOK_URL'], payload=payload)
+            sent = True
+        except Exception:
+            print('Webhook delivery failed', file=sys.stderr)
+    if env.get('ALERT_EMAIL_TO'):
+        try:
+            mail = EmailMessage()
+            mail['From'] = env['ALERT_EMAIL_FROM']
+            mail['To'] = env['ALERT_EMAIL_TO']
+            mail['Subject'] = message
+            mail.set_content(message)
+            with smtplib.SMTP(env['ALERT_SMTP_HOST'], int(env.get('ALERT_SMTP_PORT', '587')), timeout=10) as smtp:
+                smtp.starttls(context=ssl.create_default_context())
+                if env.get('ALERT_SMTP_USER'):
+                    smtp.login(env['ALERT_SMTP_USER'], env['ALERT_SMTP_PASSWORD'])
+                smtp.send_message(mail)
+            sent = True
+        except Exception:
+            print('SMTP delivery failed', file=sys.stderr)
+    if not sent:
+        raise RuntimeError('No working notification channel')
+
+
+def probe(external):
+    url = env['PRODUCTION_HEALTH_URL']
+    try:
+        if json.loads(request(url))['status'] != 'ok':
+            return 'health', 'API unhealthy'
+    except Exception:
+        return 'health', 'API unreachable or invalid health response'
+    if external:
+        return '', ''
+    threshold = float(env.get('CHECKOUT_ERROR_THRESHOLD', '0.10'))
+    minimum = int(env.get('CHECKOUT_MIN_ATTEMPTS', '5'))
+    if not 0 < threshold <= 1 or minimum < 1 or not url.endswith('/health'):
+        raise ValueError('Invalid monitor configuration')
+    try:
+        metrics = json.loads(request(url[:-6] + 'metrics', env['METRICS_TOKEN']))
+        for service in ('database', 'mailer'):
+            if metrics[service] is not True:
+                return service, service + ' not ready'
+        counter = metrics['checkout']
+        total, failed = counter['attempts'], counter['failures']
+        if not 0 <= failed <= total:
+            raise ValueError()
+        if total >= minimum and failed / total >= threshold:
+            return 'checkout', f'Checkout failures {failed}/{total} in 15 minutes'
+    except Exception:
+        return 'metrics', 'Metrics unavailable or invalid'
+    return '', ''
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--external', action='store_true')
+    mode.add_argument('--test', action='store_true')
+    mode.add_argument('--failure', choices=['backup', 'restore'])
+    args = parser.parse_args()
+    if args.test or args.failure:
+        notify('Ecobazar ' + ('test alert' if args.test else args.failure + ' failed'))
+        return 0
+
+    directory = Path(env.get('ALERT_STATE_DIR', '/var/lib/ecobazar/monitor'))
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    state = directory / ('external.json' if args.external else 'host.json')
+    with (directory / 'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        previous = json.loads(state.read_text()) if state.exists() else {}
+        issue, description = probe(args.external)
+        now = int(time.time())
+        cooldown = int(env.get('ALERT_COOLDOWN_SECONDS', '3600'))
+        if issue != previous.get('issue', '') or (issue and now - previous['sent'] >= cooldown):
+            notify(('Ecobazar external' if args.external else 'Ecobazar host') + ' - ' + (description or 'recovered'))
+            temporary = state.with_suffix('.tmp')
+            temporary.write_text(json.dumps({'issue': issue, 'sent': now}))
+            temporary.replace(state)
+        elif issue:
+            print(description + ' (cooldown)')
+        else:
+            print('Healthy')
+        return int(bool(issue))
+
+
+try:
+    sys.exit(main())
+except Exception as error:
+    sys.exit('Monitor failed: ' + type(error).__name__)

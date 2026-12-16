@@ -1,0 +1,12 @@
+[Unit]
+Description=Probe Ecobazar checkout and service readiness
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/ecobazar
+EnvironmentFile=/etc/ecobazar/ops.env
+UMask=0077
+ExecStart=/srv/ecobazar/bin/health-alert
+TimeoutStartSec=90
