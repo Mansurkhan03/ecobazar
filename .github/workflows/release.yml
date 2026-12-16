@@ -27,6 +27,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install browser dependencies
+        working-directory: app
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
       - name: Verify pinned release
         run: bin/release-verify
       - name: Summarize manifest
@@ -34,9 +39,9 @@ jobs:
           {
             echo '### Verified release manifest'
             echo 'Full parent and submodule commit identifiers'
-            echo '\`\`\`json'
+            echo '```json'
             cat .release/manifest.json
-            echo '\`\`\`'
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:

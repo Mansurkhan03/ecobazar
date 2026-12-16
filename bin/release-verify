@@ -20,14 +20,14 @@ for project in api app admin; do
         echo "$project differs from the parent's pinned commit." >&2
         exit 1
     }
-    git -C "$project" fetch --prune origin
+    git -C "$project" fetch --prune origin "+refs/heads/*:refs/remotes/origin/*"
     test -n "$(git -C "$project" branch -r --contains "$pinned" --list 'origin/*')" || {
         echo "$project commit is not reachable from a published origin branch." >&2
         exit 1
     }
 done
 workspace=$(mktemp -d /tmp/ecobazar-release.XXXXXXXX)
-export COMPOSE_PROJECT_NAME="ecobazar-release-$(basename "$workspace" | tr '[:upper:].' '[:lower:]-')"
+export COMPOSE_PROJECT_NAME="$(basename "$workspace" | tr '[:upper:].' '[:lower:]-')"
 export COMPOSE_FILE="docker-compose.yml:tests/compose.yml"
 export DOCKER_NGINX_PORT=18509
 export SHOP_TEST_URL=http://127.0.0.1:18509/api
@@ -48,11 +48,17 @@ cleanup() {
             bin/compose -p "$project" --profile mail down --volumes --remove-orphans || result=1
         done
     fi
+    if docker image inspect "$COMPOSE_PROJECT_NAME-php" >/dev/null 2>&1; then
+        docker run --rm --entrypoint chown -v "$workspace/api:/work" "$COMPOSE_PROJECT_NAME-php" -R "$(id -u):$(id -g)" /work || result=1
+        docker image rm "$COMPOSE_PROJECT_NAME-php" || result=1
+    fi
     if [[ "$result" != 0 ]]; then
         rm -f "$output/manifest.json" "$output/manifest.pending.json"
     fi
     if [[ "$result" = 0 ]]; then
         rm -rf "$workspace"
+        mv "$output/manifest.pending.json" "$output/manifest.json"
+        echo "Verified all four revisions. See $output/manifest.json"
     else
         echo "Verification failed. Temporary files retained at $workspace for diagnosis." >&2
     fi
@@ -73,13 +79,8 @@ if [[ -z "${CHROME_BIN:-}" ]]; then
 fi
 cd "$workspace/api"
 bin/setup-local
-# A unique image tag prevents this build replacing the developer's API image.
-cat > release-image.yml <<YAML
-services:
-  php:
-    image: $COMPOSE_PROJECT_NAME-php
-YAML
-export COMPOSE_FILE="$COMPOSE_FILE:release-image.yml"
+# Both test projects read this override from the temporary export.
+sed -i "/^  php:$/a\    image: $COMPOSE_PROJECT_NAME-php" tests/compose.yml
 bin/compose build php
 bin/compose --profile mail up -d
 bin/compose exec -T php composer install --no-interaction --no-scripts
@@ -87,18 +88,13 @@ bin/compose exec -T php sh -ec 'mkdir -p config/jwt var public/uploads && chown 
 bin/compose exec -T -u www-data php bin/console lexik:jwt:generate-keypair --skip-if-exists
 bin/compose exec -T -u www-data php bin/console doctrine:migrations:migrate -n
 bin/compose exec -T -u www-data php bin/console lint:container
-# test-commerce sets its own COMPOSE_FILE, so include the same image override there.
-python3 - <<'PY'
-from pathlib import Path
-p = Path('tests/compose.yml')
-p.write_text(p.read_text().replace('  php:\n', '  php:\n    image: ' + __import__('os').environ['COMPOSE_PROJECT_NAME'] + '-php\n'))
-PY
 SHOP_TEST_CLIENTS=1 setsid bin/test-commerce &
 commerce_pid=$!
 wait "$commerce_pid"
 setsid node "$root/tests/release-commerce.cjs" &
 browser_pid=$!
 wait "$browser_pid"
+browser_pid=
 cd "$root"
 python3 - <<'PY'
 import json, subprocess
@@ -113,10 +109,3 @@ for name in ('api', 'app', 'admin'):
     }
 Path('.release/manifest.pending.json').write_text(json.dumps(manifest, indent=2) + '\n')
 PY
-# Only publish the success manifest after cleanup has succeeded.
-for project in "$COMPOSE_PROJECT_NAME" "ecobazar-test-$commerce_pid" "ecobazar-test-$commerce_pid-restore"; do
-    (cd "$workspace/api" && bin/compose -p "$project" --profile mail down --volumes --remove-orphans)
-done
-commerce_pid=
-mv "$output/manifest.pending.json" "$output/manifest.json"
-echo "Release verification passed. Manifest written to $output/manifest.json"
