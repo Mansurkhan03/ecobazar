@@ -10,7 +10,7 @@ Checkout uses this PAT for recursive submodules and the verification fetches. Gi
 
 ## Verify locally
 
-Use Linux, Git with access to all origins, Bash, Docker Compose v2 supporting !reset overrides, Node 22, npm, Python 3, curl, tar and setsid. Install Chromium's OS dependencies or set CHROME_BIN to a compatible installed Chrome executable.
+Use Linux, Git with access to all origins, Bash, Docker Compose v2 supporting !reset overrides, Node 22, npm, Python 3, curl, tar and setsid. Install OpenSSL and Chromium's OS dependencies or set CHROME_BIN to a compatible installed Chrome executable.
 
 Commit parent changes and initialize submodules with git submodule update --init --recursive. Run bin/release-verify. The script requires clean parent and submodule trees, exact gitlink matches, and submodule commits reachable from fetched origin branches. Detached checkouts of older published release commits are supported. It never advances gitlinks to branch tips.
 
@@ -18,7 +18,7 @@ Verification exports the pinned submodule sources to a temporary directory, inst
 
 Reserve localhost ports 18507, 18509, 18511, 18512, 18521 and 18522 while running. Run one verification per host. Exit and signal traps remove the named test containers and volumes. Failed runs retain their temporary source directory for diagnosis and remove the success manifest. A hard process kill or host failure can require manual cleanup of that run's ecobazar-release-* and ecobazar-test-* Compose projects. Inspect project labels before removing anything.
 
-Successful runs write .release/manifest.json, which is ignored by Git. Tag runs attach it to the GitHub Release and all successful runs upload a workflow artifact and summary. A manual workflow_dispatch run on a branch performs verification and publishes an artifact. Select an existing version tag for a manual release attachment.
+Successful runs write `.release/manifest.json`, which Git ignores. Every successful CI run uploads a workflow artifact and writes a summary. A version tag such as `v1.0.0` also creates or updates the GitHub Release with the manifest. Manual dispatch becomes available when the workflow is on the default branch. A manual workflow_dispatch run on a branch performs verification and publishes an artifact. Select an existing version tag for a manual release attachment.
 
 ## Publish a release
 
@@ -30,11 +30,22 @@ Successful runs write .release/manifest.json, which is ignored by Git. Tag runs 
 
 ## Production deployment and rollback
 
-Follow api/docs/operations.md for secrets, migrations, backups, SMTP, persistent uploads and the production Compose override. The verification workflow publishes evidence and does not deploy production.
+Follow [the API operations guide](api/docs/operations.md) for secrets, migrations, backups, SMTP, persistent uploads and the production Compose override. The verification workflow publishes evidence and does not deploy production.
 
-Check out the release tag in a dedicated release directory with git submodule update --init --recursive. Compare its gitlinks with the manifest. Install from composer.lock and each package-lock.json, build the frontends with their production VITE_API_URL, and record image digests and frontend artifacts for this release. Configure api/docker-compose.yml plus api/compose.production.yml with stable deployment project names and persistent database, TLS and upload storage. Keep production environment files and JWT keys in secret storage.
+Use a dedicated release directory and the approved version tag.
 
-Back up the database and media before migrations. Start and health-check the candidate API and both static frontend builds, verify checkout on staging, then switch the deployment proxy to the tested release. Retain the previous complete release's artifacts and configuration.
+```sh
+git clone --branch v1.0.0 --recurse-submodules git@github.com:Mansurkhan03/ecobazar.git ecobazar-v1.0.0
+cd ecobazar-v1.0.0
+git rev-parse HEAD
+git submodule status --recursive
+```
+
+Compare its gitlinks with the manifest. Install from composer.lock and each package-lock.json, build the frontends with their production VITE_API_URL, and record image digests and frontend artifacts for this release. Configure api/docker-compose.yml plus api/compose.production.yml with stable deployment project names and persistent database, TLS and upload storage. Keep production environment files and JWT keys in secret storage.
+
+The supplied production Compose stack binds ports 80 and 443 and mounts the API source directory. For an immediate switch, use separate hosts behind a traffic router and retain the previous host, source directory, media access and compiled assets. Both releases must see the same authoritative orders and uploads. A single in-place Compose deployment requires a restart for rollback.
+
+Back up the database and media before migrations. Configure the production override and secrets as described in the API guide and run `api/bin/bootstrap` on the candidate host. Check `/api/health` and verify the database and media are the expected production stores before routing traffic. Verify checkout on staging and health-check both static frontends, then switch the deployment proxy to the tested release. Retain the previous complete release's artifacts and configuration.
 
 An immediate traffic rollback is possible only when the previous API remains compatible with the migrated database and current data. Switch the proxy back to the previous API image and both previous frontend builds as one release. Use its manifest to verify the matching commits. Avoid rebuilding during an incident because floating base images and external packages can change.
 

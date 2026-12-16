@@ -2,9 +2,10 @@
 set -Eeuo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
+parent=$(git rev-parse HEAD)
 output="$root/.release"
 mkdir -p "$output"
-rm -f "$output/manifest.json"
+rm -f "$output/manifest.json" "$output/manifest.pending.json"
 test -z "$(git status --porcelain --untracked-files=all)" || {
     echo "Commit or remove parent workspace changes before release verification." >&2
     exit 1
@@ -15,7 +16,7 @@ for project in api app admin; do
         echo "$project has uncommitted changes." >&2
         exit 1
     }
-    pinned=$(git rev-parse "HEAD:$project")
+    pinned=$(git rev-parse "$parent:$project")
     test "$(git -C "$project" rev-parse HEAD)" = "$pinned" || {
         echo "$project differs from the parent's pinned commit." >&2
         exit 1
@@ -56,6 +57,7 @@ cleanup() {
         rm -f "$output/manifest.json" "$output/manifest.pending.json"
     fi
     if [[ "$result" = 0 ]]; then
+        cd "$root"
         rm -rf "$workspace"
         mv "$output/manifest.pending.json" "$output/manifest.json"
         echo "Verified all four revisions. See $output/manifest.json"
@@ -69,7 +71,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 for project in api app admin; do
     mkdir "$workspace/$project"
-    git -C "$project" archive HEAD | tar -x -C "$workspace/$project"
+    git -C "$project" archive "$(git rev-parse "$parent:$project")" | tar -x -C "$workspace/$project"
 done
 for project in app admin; do
     (cd "$workspace/$project" && npm ci --no-audit --no-fund && VITE_API_URL="$SHOP_TEST_URL" npm run check)
@@ -79,6 +81,8 @@ if [[ -z "${CHROME_BIN:-}" ]]; then
 fi
 cd "$workspace/api"
 bin/setup-local
+# Only the tracked example defaults go in this file. Secrets stay in .env.compose.
+chmod 0644 .env
 # Both test projects read this override from the temporary export.
 sed -i "/^  php:$/a\    image: $COMPOSE_PROJECT_NAME-php" tests/compose.yml
 bin/compose build php
@@ -91,11 +95,16 @@ bin/compose exec -T -u www-data php bin/console lint:container
 SHOP_TEST_CLIENTS=1 setsid bin/test-commerce &
 commerce_pid=$!
 wait "$commerce_pid"
+commerce_pid=
 setsid node "$root/tests/release-commerce.cjs" &
 browser_pid=$!
 wait "$browser_pid"
 browser_pid=
 cd "$root"
+if [[ "$(git rev-parse HEAD)" != "$parent" || -n "$(git status --porcelain)" ]]; then
+    echo "Workspace changed during verification. Run again against a clean revision." >&2
+    exit 1
+fi
 python3 - <<'PY'
 import json, subprocess
 from pathlib import Path
