@@ -51,7 +51,7 @@ async function run() {
       'Price (minor units)': '21500', 'Currency code': 'UZS', 'Stock quantity': '3',
       'Sales unit': 'kg', Published: true,
     })
-    await owner.getByLabel('Category', { exact: true }).selectOption({ label: 'Release fruit' })
+    await owner.getByRole('combobox', { name: 'Category' }).selectOption({ label: 'Release fruit' })
     const upload = owner.waitForResponse(r => r.url().endsWith('/admin/media') && r.request().method() === 'POST')
     await owner.getByLabel('Add images').setInputFiles({
       name: 'apple.png', mimeType: 'image/png',
