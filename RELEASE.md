@@ -41,7 +41,7 @@ git rev-parse HEAD
 git submodule status --recursive
 ```
 
-Compare its gitlinks with the manifest. Install from composer.lock and each package-lock.json, build the frontends with their production VITE_API_URL, and record image digests and frontend artifacts for this release. Configure api/docker-compose.yml plus api/compose.production.yml with stable deployment project names and persistent database, TLS and upload storage. Keep production environment files and JWT keys in secret storage.
+Compare its gitlinks with the manifest. Install from composer.lock and each package-lock.json, build the frontends with their production VITE_API_URL, and record image digests and frontend artifacts for this release. Set VITE_STOREFRONT_URL to the public storefront origin matching STOREFRONT_URL before the app build. Deploy the generated robots.txt and sitemap proxy ahead of the history fallback as described in app/README.md. Verify a direct product page reload and check that /sitemap.xml returns XML. Configure api/docker-compose.yml plus api/compose.production.yml with stable deployment project names and persistent database, TLS and upload storage. Keep production environment files and JWT keys in secret storage.
 
 The supplied production Compose stack binds ports 80 and 443 and mounts the API source directory. For an immediate switch, use separate hosts behind a traffic router and retain the previous host, source directory, media access and compiled assets. Both releases must see the same authoritative orders and uploads. A single in-place Compose deployment requires a restart for rollback.
 
