@@ -48,10 +48,16 @@ async function run() {
     await save()
     await create('Products', {
       'Product name': 'Release apples', Description: 'Release verification fruit',
-      'Price (minor units)': '21500', 'Currency code': 'UZS', 'Stock quantity': '3',
+      'Price (minor units)': '40000', 'Currency code': 'UZS', 'Stock quantity': '3',
       'Sales unit': 'kg', Published: true,
     })
     await owner.getByRole('combobox', { name: 'Category' }).selectOption({ label: 'Release fruit' })
+    await owner.getByRole('button', { name: 'Add variant' }).click()
+    const pack = owner.locator('.variant-fields').last()
+    await pack.getByLabel('SKU').fill('RELEASE-500G')
+    await pack.getByLabel('Label').fill('500 g')
+    await pack.getByLabel('Pack price').fill('21500')
+    await pack.getByLabel('Pack stock').fill('3')
     const upload = owner.waitForResponse(r => r.url().endsWith('/admin/media') && r.request().method() === 'POST')
     await owner.getByLabel('Add images').setInputFiles({
       name: 'apple.png', mimeType: 'image/png',
@@ -79,6 +85,7 @@ async function run() {
     await expect(customer.getByRole('heading', { name: 'Release apples' })).toBeVisible()
     await expect(customer.getByAltText('Release apples')).toBeVisible()
     await expect.poll(() => customer.getByAltText('Release apples').evaluate(img => img.naturalWidth)).toBeGreaterThan(0)
+    await customer.getByRole('button', { name: '500 g', exact: true }).click()
     await customer.getByLabel('Quantity').fill('2')
     const cart = customer.waitForResponse(r => r.url().includes('/cart/items/') && r.request().method() === 'PUT')
     await customer.getByRole('button', { name: 'Add to cart', exact: true }).click()
@@ -92,11 +99,13 @@ async function run() {
     const placed = customer.waitForResponse(r => r.url().endsWith('/orders') && r.request().method() === 'POST')
     await customer.getByRole('button', { name: 'Confirm order' }).click()
     const receipt = await (await placed).json()
+    expect(receipt.items[0]).toMatchObject({ sku: 'RELEASE-500G', variantLabel: '500 g', price: 21500 })
     expect(receipt.total).toBe(46500)
     expect(receipt.paymentStatus).toBe('pending')
     await expect(customer.getByText('placed · Payment pending')).toBeVisible()
-    await owner.getByRole('link', { name: 'Products', exact: true }).click()
-    await expect(owner.locator('tbody tr').filter({ hasText: 'Release apples' }).locator('td').nth(2)).toHaveText('1')
+    await owner.getByRole('link', { name: /Ombor/ }).click()
+    await expect(owner.locator('tbody tr').filter({ hasText: 'RELEASE-500G' }).locator('td').nth(2)).toHaveText('1')
+    await expect(owner.locator('tbody tr').filter({ hasText: 'ECO-' }).locator('td').nth(2)).toHaveText('3')
     await owner.getByRole('link', { name: 'Orders', exact: true }).click()
     await owner.locator('tbody tr').filter({ hasText: receipt.reference }).getByRole('button', { name: 'View' }).click()
     for (const [action, status] of [['pack', 'packing'], ['ship', 'shipped'], ['deliver', 'delivered']]) {
@@ -143,8 +152,9 @@ async function run() {
     await customer.getByRole('button', { name: 'Refresh status' }).click()
     await expect(customer.getByText(/Refund · completed/)).toBeVisible()
     await expect(customer.getByText(/Return #.*completed/)).toBeVisible()
-    await owner.getByRole('link', { name: 'Products', exact: true }).click()
-    await expect(owner.locator('tbody tr').filter({ hasText: 'Release apples' }).locator('td').nth(2)).toHaveText('2')
+    await owner.getByRole('link', { name: /Ombor/ }).click()
+    await expect(owner.locator('tbody tr').filter({ hasText: 'RELEASE-500G' }).locator('td').nth(2)).toHaveText('2')
+    await expect(owner.locator('tbody tr').filter({ hasText: 'ECO-' }).locator('td').nth(2)).toHaveText('3')
     console.log('Verified live tracking, return approval, inspection, restocking and refund history.')
     console.log('Verified live Admin creation and image upload, storefront checkout, stock, delivery, COD collection and analytics.')
   } finally {
