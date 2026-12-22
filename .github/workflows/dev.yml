@@ -46,6 +46,7 @@ jobs:
       - name: Prepare API and verify commerce with both clients
         working-directory: api
         run: |
+          sh tests/setup-local.sh
           bin/bootstrap
           bin/compose exec -T -u www-data php bin/console lint:container
           bin/compose exec -T php vendor/bin/php-cs-fixer check

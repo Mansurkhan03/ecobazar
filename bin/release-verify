@@ -92,8 +92,6 @@ if [[ -z "${CHROME_BIN:-}" ]]; then
 fi
 cd "$workspace/api"
 bin/setup-local
-# Only the tracked example defaults go in this file. Secrets stay in .env.compose.
-chmod 0644 .env
 # Both test projects read this override from the temporary export.
 sed -i "/^  php:$/a\    image: $COMPOSE_PROJECT_NAME-php" tests/compose.yml
 bin/compose build php
