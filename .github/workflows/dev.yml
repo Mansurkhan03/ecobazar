@@ -1,0 +1,52 @@
+name: Verify development checkout
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dev-commerce-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            app/package-lock.json
+            admin/package-lock.json
+      - name: Install clients and Chromium
+        run: |
+          npm ci --prefix app
+          npm ci --prefix admin
+          cd app && npx playwright install --with-deps chromium
+      - name: Lint, typecheck, build and test both clients
+        run: |
+          for client in app admin; do
+            (cd "$client" && VITE_API_URL=/api npm run check && npm test -- --workers=2)
+          done
+      - name: Measure initial production assets
+        run: node tests/initial-load.cjs | tee initial-load.jsonl
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: initial-load-${{ github.sha }}
+          path: initial-load.jsonl
+          if-no-files-found: error
+      - name: Prepare API and verify commerce with both clients
+        working-directory: api
+        run: |
+          bin/bootstrap
+          bin/compose exec -T -u www-data php bin/console lint:container
+          bin/compose exec -T php vendor/bin/php-cs-fixer check
+          SHOP_TEST_CLIENTS=1 bin/test-commerce
