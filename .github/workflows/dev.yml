@@ -30,6 +30,11 @@ jobs:
           npm ci --prefix app
           npm ci --prefix admin
           cd app && npx playwright install --with-deps chromium
+      - name: Check both clients for critical dependency advisories
+        run: |
+          for client in app admin; do
+            (cd "$client" && npm audit --include=dev --audit-level=critical)
+          done
       - name: Lint, typecheck, build and test both clients
         run: |
           for client in app admin; do
