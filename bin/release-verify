@@ -92,6 +92,16 @@ if [[ -z "${CHROME_BIN:-}" ]]; then
 fi
 cd "$workspace/api"
 bin/setup-local
+# Only the release browser stack uses production Symfony settings. The commerce
+# suite selects its own test compose files and independent database.
+cat > tests/release.yml <<'YAML'
+services:
+  php:
+    environment:
+      APP_ENV: prod
+      APP_DEBUG: "0"
+YAML
+export COMPOSE_FILE="$COMPOSE_FILE:tests/release.yml"
 # Both test projects read this override from the temporary export.
 sed -i "/^  php:$/a\    image: $COMPOSE_PROJECT_NAME-php" tests/compose.yml
 bin/compose build php
@@ -101,6 +111,7 @@ bin/compose exec -T php sh -ec 'mkdir -p config/jwt var public/uploads && chown 
 bin/compose exec -T -u www-data php bin/console lexik:jwt:generate-keypair --skip-if-exists
 bin/compose exec -T -u www-data php bin/console doctrine:migrations:migrate -n
 bin/compose exec -T -u www-data php bin/console lint:container
+bin/test-migration
 SHOP_TEST_CLIENTS=1 setsid bin/test-commerce &
 commerce_pid=$!
 wait "$commerce_pid"

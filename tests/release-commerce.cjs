@@ -3,6 +3,18 @@ const { spawn, execFileSync } = require('node:child_process')
 const { randomBytes } = require('node:crypto')
 const { setTimeout: delay } = require('node:timers/promises')
 
+async function replay(page, response) {
+  expect(response.ok()).toBeTruthy()
+  const request = response.request()
+  expect(request.headers()['idempotency-key']).toBeTruthy()
+  const first = await response.json()
+  expect(first.id).toBeGreaterThan(0)
+  const repeated = await page.request.fetch(request)
+  expect(repeated.status()).toBe(200)
+  expect(await repeated.json()).toMatchObject({ id: first.id })
+  return first
+}
+
 async function run() {
   const servers = []
   let browser
@@ -26,6 +38,7 @@ async function run() {
     }
     browser = await chromium.launch({ executablePath: process.env.CHROME_BIN })
     const owner = await browser.newPage()
+    owner.setDefaultTimeout(15000)
     owner.on('dialog', dialog => dialog.accept())
     await owner.goto('http://127.0.0.1:18522')
     await owner.getByLabel('Email address').fill(email)
@@ -65,10 +78,14 @@ async function run() {
     })
     expect((await upload).status()).toBe(201)
     await save()
+    await create('Delivery zones', { 'Zone name': 'North', 'Zone code': 'UZ-N', Active: true })
+    await save()
     await create('Delivery methods', {
       'Delivery method': 'Release courier', 'Fee (minor units)': '3500',
-      'Currency code': 'UZS', 'Service area': '*', Enabled: true,
+      'Currency code': 'UZS', Enabled: true,
     })
+    const zone = 'North (UZ-N)'
+    await owner.getByRole('combobox', { name: 'Delivery zone' }).selectOption({ label: zone })
     await save()
     await owner.getByRole('link', { name: /Promo codes/ }).click()
     await owner.getByText('New promo code').click()
@@ -78,15 +95,7 @@ async function run() {
     await owner.getByText('Save promo code').click()
     await expect(owner.getByText('0 / 1')).toBeVisible()
     const customer = await browser.newPage()
-    await customer.goto('http://127.0.0.1:18521/register')
-    await customer.getByLabel('Email', { exact: true }).fill('release-customer@example.test')
-    await customer.getByLabel('Password', { exact: true }).fill(password)
-    await customer.getByRole('button', { name: 'Create account', exact: true }).click()
-    await expect(customer).toHaveURL(/\/login/)
-    await customer.getByLabel('Email', { exact: true }).fill('release-customer@example.test')
-    await customer.getByLabel('Password', { exact: true }).fill(password)
-    await customer.getByRole('button', { name: 'Sign in', exact: true }).click()
-    await customer.waitForURL('**/account')
+    customer.setDefaultTimeout(15000)
     await customer.goto('http://127.0.0.1:18521/shop')
     await customer.getByRole('heading', { name: 'Release apples', exact: true }).click()
     await expect(customer.getByRole('heading', { name: 'Release apples' })).toBeVisible()
@@ -97,9 +106,18 @@ async function run() {
     const cart = customer.waitForResponse(r => r.url().includes('/cart/items/') && r.request().method() === 'PUT')
     await customer.getByRole('button', { name: 'Add to cart', exact: true }).click()
     expect((await cart).ok()).toBeTruthy()
+    await customer.goto('http://127.0.0.1:18521/register')
+    await customer.getByLabel('Email', { exact: true }).fill('release-customer@example.test')
+    await customer.getByLabel('Password', { exact: true }).fill(password)
+    await customer.getByRole('button', { name: 'Create account', exact: true }).click()
+    await expect(customer).toHaveURL(/\/login/)
+    await customer.getByLabel('Email', { exact: true }).fill('release-customer@example.test')
+    await customer.getByLabel('Password', { exact: true }).fill(password)
+    await customer.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await customer.waitForURL('**/account')
     await customer.goto('http://127.0.0.1:18521/checkout')
     await customer.getByLabel('Delivery address').fill('Market Street')
-    await customer.getByRole('button', { name: 'Check delivery options' }).click()
+    await customer.getByLabel('Delivery zone').selectOption({ label: zone })
     await customer.getByLabel('Delivery method').selectOption({ label: 'Release courier' })
     await customer.getByLabel('Cash on delivery').check()
     await expect(customer.getByRole('button', { name: 'Confirm order' })).toBeEnabled()
@@ -108,7 +126,8 @@ async function run() {
     await expect(customer.getByText('Discount (RELEASE10)')).toBeVisible()
     const placed = customer.waitForResponse(r => r.url().endsWith('/orders') && r.request().method() === 'POST')
     await customer.getByRole('button', { name: 'Confirm order' }).click()
-    const receipt = await (await placed).json()
+    const receipt = await replay(customer, await placed)
+    expect(receipt.address).toContain('North')
     expect(receipt.items[0]).toMatchObject({ sku: 'RELEASE-500G', variantLabel: '500 g', price: 21500 })
     expect(receipt).toMatchObject({ promoCode: 'RELEASE10', subtotalBeforeDiscount: 43000, discountAmount: 4300, total: 42200 })
     await customer.waitForURL('**/orders/*')
@@ -160,7 +179,10 @@ async function run() {
     await owner.getByLabel('Amount (tiyin)').fill('19350')
     await owner.getByLabel('Refund reason').fill('Returned item')
     await owner.getByLabel('Refund status').selectOption('completed')
+    const refunded = owner.waitForResponse(r => r.url().endsWith('/refunds') && r.request().method() === 'POST')
     await owner.getByRole('button', { name: 'Record refund' }).click()
+    const refund = await replay(owner, await refunded)
+    expect(refund.amount).toBe(19350)
     await expect(owner.getByText(/Refund #.*completed/)).toBeVisible()
     await owner.getByRole('button', { name: 'Complete return' }).click()
     await expect(owner.getByText(/Return #.*completed/)).toBeVisible()
@@ -174,6 +196,7 @@ async function run() {
     await owner.getByRole('link', { name: 'Overview', exact: true }).click()
     expect(await (await updated).json()).toMatchObject({ grossRevenue: 42200, refundedAmount: 19350, netRevenue: 22850 })
     await expect(owner.locator('.metrics [data-metric="netRevenue"] strong')).toContainText('228.50')
+    console.log('Verified guest cart, zone, checkout and refund replays. Gross 42200, refunded 19350, net 22850 tiyin.')
     console.log('Verified live tracking, return approval, inspection, restocking, refund history and net revenue.')
     console.log('Verified live promo redemption, Admin creation and image upload, storefront checkout, stock, delivery, COD collection and analytics.')
   } finally {
