@@ -27,6 +27,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Check generated storefront and admin contracts
+        run: |
+          npm ci --prefix api/tools/openapi --ignore-scripts --no-audit --no-fund
+          node api/tools/openapi/generate.mjs --check
       - name: Install browser dependencies
         working-directory: app
         run: |

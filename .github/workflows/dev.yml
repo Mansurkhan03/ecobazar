@@ -25,6 +25,10 @@ jobs:
           cache-dependency-path: |
             app/package-lock.json
             admin/package-lock.json
+      - name: Check generated storefront and admin contracts
+        run: |
+          npm ci --prefix api/tools/openapi --ignore-scripts --no-audit --no-fund
+          node api/tools/openapi/generate.mjs --check
       - name: Install clients and Chromium
         run: |
           npm ci --prefix app
@@ -56,4 +60,4 @@ jobs:
           bin/compose exec -T -u www-data php bin/console lint:container
           bin/compose exec -T php vendor/bin/php-cs-fixer check
           bin/test-migration
-          SHOP_TEST_CLIENTS=1 bin/test-commerce
+          SHOP_TEST_CONTRACTS=1 SHOP_TEST_CLIENTS=1 bin/test-commerce
