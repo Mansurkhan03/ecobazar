@@ -25,3 +25,43 @@ The storefront defers the shop filters, cart and checkout styles. Demo sections 
 The commerce suite uses a disposable MariaDB instance. With one order, the compact JSON profile shrank from 1,211 bytes at 1721b34 to 329 bytes. The median of five local GET /me calls was 32.97 ms before and 30.58 ms after in sample runs. Timing varies with host load. The test checks that additional orders leave the profile unchanged.
 
 For GET /admin/products?limit=1 with eleven products and an image on the first, the database Com_select counter increased by 15 before and 6 after. It includes authentication and other work on that isolated server. Pagination and filtering now run in SQL. The existing primary keys and product variant foreign key index serve these page and batch lookups. Arbitrary substring searches can still scan rows.
+
+## Sprint 3 budgets and review procedure
+
+The 390 × 844 fixture above is unchanged. Node 22 and system Chrome measured
+these bytes with VITE_API_URL=/api. The before builds used app 30468f2 and
+admin 209b64e.
+
+| Build | JS | CSS | Fonts | Images | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| App before | 49,190 | 2,979 | 23,632 | 161,590 | 237,391 |
+| App Sprint 3 | 49,333 | 2,659 | 23,632 | 161,590 | 237,214 |
+| Admin before | 46,646 | 1,993 | 15,884 | 1,948 | 66,471 |
+| Admin Sprint 3 | 47,225 | 2,307 | 15,884 | 1,948 | 67,364 |
+
+The reviewed Sprint 3 rows are in initial-load-baseline.json. JS and total
+have 5% headroom. CSS has 10% because a small rule is a larger share of these
+small bundles. Fonts and fixture images have no growth allowance. Limits round
+down to whole bytes. A decrease elsewhere cannot offset an over-limit type.
+
+From the parent with the builds above, run:
+
+```sh
+node --test tests/load-budget.test.cjs tests/ui-contract.test.cjs
+node tests/initial-load.cjs app/dist admin/dist > initial-load.jsonl
+node tests/load-budget.cjs initial-load.jsonl
+node tests/frontend-layout.cjs app/dist admin/dist layout-screenshots
+```
+
+The dev workflow writes a byte comparison to the job summary. Its initial-load
+artifact contains the raw JSON lines, initial-load-report.json and screenshots,
+including on a budget failure. The budget command exits nonzero for missing or
+inconsistent measurements and reports the asset type, change from baseline and
+bytes over the limit. The tests inflate each type independently.
+
+To update the baseline, build the previous and proposed revisions with the same
+Node, Chromium, fixtures and viewport. Repeat measurements in fresh contexts.
+Inspect added requests and justify any increase in the review. Copy only the
+approved five byte counts into each client's entry in initial-load-baseline.json,
+retain the old comparison here, and run the checks again. Never update the
+baseline automatically in CI.

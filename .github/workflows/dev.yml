@@ -44,13 +44,24 @@ jobs:
           for client in app admin; do
             (cd "$client" && VITE_API_URL=/api npm run check && npm test -- --workers=2)
           done
+      - name: Check shared UI and asset budget rules
+        run: node --test tests/ui-contract.test.cjs tests/load-budget.test.cjs
       - name: Measure initial production assets
         run: node tests/initial-load.cjs | tee initial-load.jsonl
         shell: bash
+      - name: Enforce asset budgets
+        run: node tests/load-budget.cjs initial-load.jsonl
+      - name: Check production layouts
+        if: always() && hashFiles('initial-load.jsonl') != ''
+        run: node tests/frontend-layout.cjs app/dist admin/dist layout-screenshots
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: initial-load-${{ github.sha }}
-          path: initial-load.jsonl
+          path: |
+            initial-load.jsonl
+            initial-load-report.json
+            layout-screenshots/
           if-no-files-found: error
       - name: Prepare API and verify commerce with both clients
         working-directory: api
