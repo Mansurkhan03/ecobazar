@@ -47,7 +47,7 @@ jobs:
             cat .release/manifest.json
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-manifest-${{ github.sha }}
           path: .release/manifest.json
