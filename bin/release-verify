@@ -85,11 +85,14 @@ for project in api app admin; do
     git -C "$project" archive "$(git rev-parse "$parent:$project")" | tar -x -C "$workspace/$project"
 done
 for project in app admin; do
-    (cd "$workspace/$project" && npm ci --no-audit --no-fund && VITE_API_URL="$SHOP_TEST_URL" npm run check)
+    client_release=$(git rev-parse "$parent:$project")
+    (cd "$workspace/$project" && npm ci --no-audit --no-fund && VITE_RELEASE="$client_release" VITE_API_URL="$SHOP_TEST_URL" npm run check)
 done
 if [[ -z "${CHROME_BIN:-}" ]]; then
     (cd "$workspace/app" && npx playwright install chromium)
 fi
+RELEASE_API_SHA=$(git rev-parse "$parent:api")
+export RELEASE_API_SHA
 cd "$workspace/api"
 bin/setup-local
 # Only the release browser stack uses production Symfony settings. The commerce
@@ -100,10 +103,11 @@ services:
     environment:
       APP_ENV: prod
       APP_DEBUG: "0"
+      SHOP_RELEASE: ${RELEASE_API_SHA}
+      MONITOR_CONTROL: ""
 YAML
 export COMPOSE_FILE="$COMPOSE_FILE:tests/release.yml"
-# Both test projects read this override from the temporary export.
-sed -i "/^  php:$/a\    image: $COMPOSE_PROJECT_NAME-php" tests/compose.yml
+export SHOP_TEST_PHP_IMAGE="$COMPOSE_PROJECT_NAME-php"
 bin/compose build php
 bin/compose --profile mail up -d
 bin/compose exec -T php composer install --no-interaction --no-scripts

@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 alerts = []
 status = 503
 failed = 0
+events = {}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -19,7 +20,7 @@ class Handler(BaseHTTPRequestHandler):
             assert self.path == '/api/metrics'
             assert self.headers['X-Metrics-Token'] == 'test'
             self.send_response(200)
-            body = dict(database=True, mailer=True, checkout=dict(attempts=10, failures=failed))
+            body = dict(events=events,database=True, mailer=True, checkout=dict(attempts=10, failures=failed))
         self.end_headers()
         self.wfile.write(json.dumps(body).encode())
 
@@ -54,5 +55,15 @@ with tempfile.TemporaryDirectory() as state, HTTPServer(('127.0.0.1', 0), Handle
     check(0, '--external')
     check(0, '--test')
     assert len(alerts) == 4
+    for kind, threshold in [('server',5),('slow',10),('vue',20)]:
+        events[kind] = threshold - 1
+        check(0)
+        events[kind] += 1
+        check(1)
+        check(1)
+        events.clear()
+        check(0)
+        assert 'recovered' in alerts[-1]
+    assert len(alerts) == 10
     server.shutdown()
     print('Verified outage, checkout threshold, cooldown, recovery and test delivery.')

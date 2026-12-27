@@ -87,6 +87,14 @@ def probe(external):
         for service in ('database', 'mailer'):
             if metrics[service] is not True:
                 return service, service + ' not ready'
+        events = metrics.get('events') or {}
+        for kind, limit in [('server', 5), ('slow', 10)]:
+            count = events.get(kind, 0)
+            if count >= limit:
+                return kind, f'{kind} API events: {count} in 15 minutes'
+        browser = sum(events.get(kind, 0) for kind in ('vue','error','rejection','network'))
+        if browser >= 20:
+            return 'browser', f'Browser events: {browser} in 15 minutes'
         counter = metrics['checkout']
         total, failed = counter['attempts'], counter['failures']
         if not 0 <= failed <= total:

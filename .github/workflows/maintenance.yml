@@ -1,0 +1,12 @@
+name: Operations checks
+on: [pull_request, push]
+permissions:
+  contents: read
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tests/health-alert.py

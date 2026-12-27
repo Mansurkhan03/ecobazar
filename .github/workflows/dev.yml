@@ -42,7 +42,7 @@ jobs:
       - name: Lint, typecheck, build and test both clients
         run: |
           for client in app admin; do
-            (cd "$client" && VITE_API_URL=/api npm run check && npm test -- --workers=2)
+            (cd "$client" && VITE_RELEASE="$GITHUB_SHA" VITE_API_URL=/api npm run check && npm test -- --workers=2)
           done
       - name: Check shared UI and asset budget rules
         run: node --test tests/ui-contract.test.cjs tests/load-budget.test.cjs
