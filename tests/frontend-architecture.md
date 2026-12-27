@@ -53,3 +53,37 @@ promo list and promo create at 390, 768 and 1440 px with the same Chromium.
 The layout test rejects document overflow and page exceptions. Inspect visual
 differences separately. The directory suite also exercises 390 px scrolling,
 long emails, audit diffs and touch actions.
+
+## P2 · 32 — Interface languages
+
+Both clients use English source phrases as fallback text. The first render waits for
+the language saved under `ecobazar.locale` in that origin's local storage. The
+storefront and admin can use different languages. Only Uzbek and Russian load a
+Vue I18n composer and a separate dictionary. Unsupported preferences, unavailable
+chunks and missing phrases fall back to readable English. Use `$tr` for labels,
+accessible names and controlled status codes, `$num` and `$date` for display, and
+the money formatter with the original currency and integer minor units. Keep
+input values, query parameters, timestamps on the wire, SKU and status codes
+unchanged. Audit timestamps and gateway records retain their explicit UTC format.
+
+Each client sends Accept-Language. The API translates known error text and field
+messages while preserving HTTP status, propertyPath, machine codes and quote data.
+Clients must branch on those stable fields. An error already received from the
+server keeps its original language until another request.
+
+### Content policy
+
+Product and category names, variant labels, descriptions, store pages, delivery
+names and customer text currently have one stored source. Display that source
+verbatim, even if it matches a UI phrase. For future editorial translations use
+a separate record per entity ID, field and locale. The editor supplies and
+reviews each version. Resolve an exact locale first and fall back to the original
+field if absent. Never translate customer text, identifiers, order snapshots or
+historical prices automatically. This feature does not migrate existing content.
+
+### Regression checks
+
+Add new UI phrases to both dictionaries of the affected client. Run
+`node --test tests/ui-contract.test.cjs`, each client's `npm run check` and
+`npm test`, then the isolated API commerce suite. The locale specs cover the
+three languages, reload, form state, prices, dates and stable request values.
