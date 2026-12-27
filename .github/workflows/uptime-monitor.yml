@@ -18,7 +18,7 @@ jobs:
     steps:
       - if: env.PRODUCTION_HEALTH_URL == ''
         run: echo 'No PRODUCTION_HEALTH_URL configured. Skipping external check.'
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: env.PRODUCTION_HEALTH_URL != ''
         with:
           persist-credentials: false

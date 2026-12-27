@@ -19,7 +19,7 @@ jobs:
         env:
           SUBMODULES_TOKEN: ${{ secrets.SUBMODULES_TOKEN }}
         run: test -n "$SUBMODULES_TOKEN" || { echo "::error::Configure SUBMODULES_TOKEN for the parent and all submodule repositories"; exit 1; }
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           fetch-depth: 0
