@@ -65,3 +65,26 @@ Inspect added requests and justify any increase in the review. Copy only the
 approved five byte counts into each client's entry in initial-load-baseline.json,
 retain the old comparison here, and run the checks again. Never update the
 baseline automatically in CI.
+
+## Storefront and admin redesign
+
+The Sprint 3 figures above predate the promotional homepage and redesigned
+sign-in page. The current fixture serves the category card response, an empty
+homepage feed and a 204 telemetry acknowledgement. Other unknown requests
+still fail. Measurements used Node 22, system Chrome, the same 390 × 844
+viewport and the same twelve product images for both builds.
+
+| Production build | JS | CSS | Fonts | Images | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| App 4398d30 | 57,680 | 6,662 | 23,632 | 955,979 | 1,043,953 |
+| App with deferred imagery | 57,734 | 6,681 | 23,632 | 365,483 | 453,530 |
+| Admin 0d09442 | 58,572 | 6,173 | 15,884 | 1,948 | 82,577 |
+| Admin with responsive promo form | 58,579 | 6,173 | 15,884 | 1,948 | 82,584 |
+
+Three fresh runs produced the same final counts. The storefront now waits for
+the catalog before rendering the gallery and uses a lazy image for the seasonal
+banner. This defers 590,496 bytes. The first screen still loads the farmer,
+delivery and herbs artwork (247,486 bytes combined), service icons and the
+homepage components. Admin loads the new sign-in illustration, navigation
+and dashboard styles. The baseline reflects these designs. The percentage
+limits and zero growth allowance for images and fonts remain unchanged.

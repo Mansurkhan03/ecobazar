@@ -1,16 +1,16 @@
 {
   "app": {
-    "script": 49333,
-    "stylesheet": 2659,
+    "script": 57734,
+    "stylesheet": 6681,
     "font": 23632,
-    "image": 161590,
-    "total": 237214
+    "image": 365483,
+    "total": 453530
   },
   "admin": {
-    "script": 47225,
-    "stylesheet": 2307,
+    "script": 58579,
+    "stylesheet": 6173,
     "font": 15884,
     "image": 1948,
-    "total": 67364
+    "total": 82584
   }
 }

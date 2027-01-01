@@ -19,15 +19,16 @@ for (const [field, label] of Object.entries({
 })) {
   test("reports inflated " + label + " and total", () => {
     const rows = sample();
-    rows[0][field] += 20000;
-    rows[0].total += 20000;
+    const delta = Math.floor(rows[0].total * 0.05) + 1;
+    rows[0][field] += delta;
+    rows[0].total += delta;
     const issues = compare(rows).filter((entry) => entry.over > 0);
     assert.deepEqual(
       issues.map((entry) => entry.type),
       [label, "Total"],
     );
     assert(
-      issues.every((entry) => entry.delta === 20000 && entry.client === "app"),
+      issues.every((entry) => entry.delta === delta && entry.client === "app"),
     );
   });
 }

@@ -22,7 +22,8 @@ async function measure(browser, client, dir) {
   }));
   const api = {
     "/api/settings": { storeName: "Ecobazar", currency: "UZS" },
-    "/api/categories": ["Fruit"],
+    "/api/categories": [{ id: 1, name: "Fruit", visible: true, isFeatured: true }],
+    "/api/homepage": { items: [] },
     "/api/products": { items, total: items.length },
     "/api/cart": { items: [] },
   };
@@ -30,7 +31,10 @@ async function measure(browser, client, dir) {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin !== "https://shop.test") return route.abort();
-    if (api[url.pathname]) return route.fulfill({ json: api[url.pathname] });
+    if (url.pathname === "/api/telemetry" && req.method() === "POST")
+      return route.fulfill({ status: 204 });
+    if (req.method() === "GET" && Object.hasOwn(api, url.pathname))
+      return route.fulfill({ json: api[url.pathname] });
     const path = join(dir, url.pathname === "/" ? "index.html" : url.pathname);
     try {
       const type = req.resourceType();

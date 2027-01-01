@@ -82,7 +82,11 @@ const fixtures = {
         await page.locator(selector).first().waitFor({ timeout: 5000 });
         const overflow = await page.evaluate(async () => {
           await document.fonts.ready;
-          return document.documentElement.scrollWidth - innerWidth;
+          const fields = [...document.querySelectorAll("fieldset label")];
+          return Math.max(
+            document.documentElement.scrollWidth - innerWidth,
+            ...fields.map((label) => label.scrollWidth - label.clientWidth),
+          );
         });
         console.log(name, width, overflow, errors);
         if (overflow > 0 || errors.length) process.exitCode = 1;
