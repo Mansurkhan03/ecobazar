@@ -23,7 +23,16 @@ async function measure(browser, client, dir) {
   const api = {
     "/api/settings": { storeName: "Ecobazar", currency: "UZS" },
     "/api/categories": [{ id: 1, name: "Fruit", visible: true, isFeatured: true }],
-    "/api/homepage": { items: [] },
+    "/api/homepage": {
+      curatedCategories: false,
+      items: [
+        { id: 1, kind: "slide", title: "Fresh market", target: "/shop", image: "/home/farmer.webp" },
+        { id: 2, kind: "banner", title: "Lowest price", target: "/shop", image: "/home/delivery.webp" },
+        { id: 3, kind: "banner", title: "Top rated", target: "/shop", image: "/home/herbs.webp" },
+        { id: 4, kind: "seasonal", title: "Fresh market", target: "/shop", image: "/home/fresh.webp" },
+      ],
+      sections: { popular: items.slice(0, 10), new: items, affordable: items },
+    },
     "/api/products": { items, total: items.length },
     "/api/cart": { items: [] },
   };
